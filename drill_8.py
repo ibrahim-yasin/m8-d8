@@ -7,9 +7,14 @@ Submit by branching `drill-8-rag-basics`, opening a PR, pasting the PR URL
 into TalentLMS → Module 8 → Core Skills Drill.
 """
 
+from pyexpat import model
+from sentence_transformers import SentenceTransformer
+
+import sentence_transformers
 import numpy as np
 import weaviate
 
+model = sentence_transformers.SentenceTransformer("all-MiniLM-L6-v2")
 
 def embed_text(text: str) -> np.ndarray:
     """Return a 384-dim float32 numpy vector for the input string.
@@ -23,7 +28,8 @@ def embed_text(text: str) -> np.ndarray:
     """
     # TODO: load all-MiniLM-L6-v2 (consider loading once at module level for speed)
     # TODO: encode the text and return as float32 numpy array of shape (384,)
-    raise NotImplementedError("embed_text is not yet implemented")
+    embedding = model.encode(text, convert_to_numpy=True).astype(np.float32)
+    return embedding
 
 
 def weaviate_ready(url: str) -> bool:
@@ -33,24 +39,40 @@ def weaviate_ready(url: str) -> bool:
     raising a connection error.
     """
     # TODO: try weaviate.Client(url).is_ready(); return False on any exception
-    raise NotImplementedError("weaviate_ready is not yet implemented")
+    try:
+        client = weaviate.Client(url)
+        return client.is_ready()
+    except Exception:
+        return False
 
 
 def ingest_corpus(client: weaviate.Client, class_name: str, items: list[dict]) -> int:
-    """Ingest items into the named class. Return the count of ingested objects.
+    schema = client.schema.get()
+    existing_classes = [cls["class"] for cls in schema.get("classes", [])]
 
-    Each item is {"title": str, "text": str, "vector": list[float]}.
+    if class_name not in existing_classes:
+        class_schema = {
+            "class": class_name,
+            "vectorizer": "none",
+            "properties": [
+                {"name": "title", "dataType": ["text"]},
+                {"name": "text", "dataType": ["text"]},
+            ],
+        }
+        client.schema.create_class(class_schema)
 
-    If the class does not exist, create it with:
-      - properties: title (text), text (text, BM25-indexed)
-      - vectorizer: "none"
+    with client.batch as batch:
+        for item in items:
+            batch.add_data_object(
+                data_object={
+                    "title": item["title"],
+                    "text": item["text"],
+                },
+                class_name=class_name,
+                vector=item["vector"],
+            )
 
-    Use client.batch (or with client.batch as batch:) and remember to flush.
-    Verify the count via:
-      client.query.aggregate(class_name).with_meta_count().do()
-    """
-    # TODO: if class_name not in client.schema, create it (vectorizer "none")
-    # TODO: batch-add each item with vector=item["vector"]
-    # TODO: flush the batch
-    # TODO: query the aggregate count and return it
-    raise NotImplementedError("ingest_corpus is not yet implemented")
+    result = client.query.aggregate(class_name).with_meta_count().do()
+    count = result["data"]["Aggregate"][class_name][0]["meta"]["count"]
+
+    return int(count)   
